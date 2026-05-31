@@ -13,85 +13,209 @@ from extractor import process_multiple_pdfs
 from excel_writer import save_to_excel
 
 
+# ============================================================
+# 颜色主题
+# ============================================================
+PRIMARY = '#4472C4'        # 主色 - 蓝
+PRIMARY_DARK = '#2F5496'   # 深蓝
+PRIMARY_LIGHT = '#8DB4E2'  # 浅蓝
+ACCENT = '#ED7D31'         # 强调色 - 橙
+BG_DARK = '#1E2A3A'        # 顶栏背景
+BG_MAIN = '#F5F7FA'        # 主背景
+BG_WHITE = '#FFFFFF'       # 卡片白
+BG_INPUT = '#EEF1F6'       # 输入框背景
+TEXT_WHITE = '#FFFFFF'
+TEXT_DARK = '#2D3748'
+TEXT_MUTED = '#718096'
+BORDER = '#D2D6DC'
+SUCCESS = '#38A169'
+FONT_FAMILY = '微软雅黑'
+FONT_MONO = 'Consolas'
+
+
 class PDFTaxExtractorApp:
     def __init__(self, root):
         self.root = root
         self.root.title("VATLens - PDF增值税申报表信息提取工具")
-        self.root.geometry("750x620")
+        self.root.geometry("820x680")
+        self.root.minsize(720, 580)
         self.root.resizable(True, True)
+        self.root.configure(bg=BG_MAIN)
 
         self.pdf_files = []
         self.is_processing = False
 
+        # 配置ttk样式
+        self._setup_styles()
         self._create_widgets()
 
-    def _create_widgets(self):
-        # 主框架
-        main_frame = ttk.Frame(self.root, padding=10)
-        main_frame.pack(fill=tk.BOTH, expand=True)
+    def _setup_styles(self):
+        """配置ttk主题样式"""
+        style = ttk.Style()
+        style.theme_use('clam')
 
-        # === PDF文件选择区域 ===
-        file_frame = ttk.LabelFrame(main_frame, text="PDF文件选择", padding=8)
-        file_frame.pack(fill=tk.X, pady=(0, 8))
+        # 全局默认
+        style.configure('.', font=(FONT_FAMILY, 10), background=BG_MAIN,
+                         foreground=TEXT_DARK, borderwidth=0)
+        style.map('.', background=[('active', BG_MAIN)])
+
+        # 主按钮
+        style.configure('Primary.TButton', font=(FONT_FAMILY, 10, 'bold'),
+                         background=PRIMARY, foreground=TEXT_WHITE,
+                         padding=(20, 8), borderwidth=0, focuscolor='none')
+        style.map('Primary.TButton',
+                   background=[('active', PRIMARY_DARK), ('disabled', '#A0AEC0')],
+                   foreground=[('disabled', TEXT_WHITE)])
+
+        # 次要按钮
+        style.configure('Secondary.TButton', font=(FONT_FAMILY, 9),
+                         background=BG_WHITE, foreground=TEXT_DARK,
+                         padding=(12, 6), borderwidth=1, focuscolor='none',
+                         relief='flat')
+        style.map('Secondary.TButton',
+                   background=[('active', BG_INPUT), ('disabled', BG_INPUT)],
+                   foreground=[('disabled', TEXT_MUTED)])
+
+        # 强调按钮（橙色）
+        style.configure('Accent.TButton', font=(FONT_FAMILY, 11, 'bold'),
+                         background=ACCENT, foreground=TEXT_WHITE,
+                         padding=(28, 10), borderwidth=0, focuscolor='none')
+        style.map('Accent.TButton',
+                   background=[('active', '#D4691A'), ('disabled', '#A0AEC0')],
+                   foreground=[('disabled', TEXT_WHITE)])
+
+        # 标签框
+        style.configure('Card.TLabelframe', font=(FONT_FAMILY, 10, 'bold'),
+                         background=BG_WHITE, foreground=PRIMARY_DARK,
+                         borderwidth=1, relief='solid',
+                         bordercolor=BORDER)
+        style.configure('Card.TLabelframe.Label', font=(FONT_FAMILY, 10, 'bold'),
+                         background=BG_WHITE, foreground=PRIMARY_DARK,
+                         padding=(8, 2))
+
+        # 进度条
+        style.configure('Custom.Horizontal.TProgressbar',
+                         troughcolor=BG_INPUT, background=PRIMARY,
+                         borderwidth=0, thickness=8)
+
+        # Entry
+        style.configure('Custom.TEntry', fieldbackground=BG_INPUT,
+                         foreground=TEXT_DARK, padding=(6, 4))
+
+        # 标签
+        style.configure('Muted.TLabel', font=(FONT_FAMILY, 9),
+                         foreground=TEXT_MUTED, background=BG_WHITE)
+
+    def _create_widgets(self):
+        # === 顶栏 ===
+        header = tk.Frame(self.root, bg=BG_DARK, height=64)
+        header.pack(fill=tk.X)
+        header.pack_propagate(False)
+
+        tk.Label(header, text="VATLens", font=(FONT_FAMILY, 20, 'bold'),
+                 fg=TEXT_WHITE, bg=BG_DARK).pack(side=tk.LEFT, padx=(24, 0), pady=10)
+        tk.Label(header, text="PDF增值税申报表信息提取工具",
+                 font=(FONT_FAMILY, 11), fg=PRIMARY_LIGHT, bg=BG_DARK
+                 ).pack(side=tk.LEFT, padx=(12, 0), pady=10)
+        tk.Label(header, text="v1.0", font=(FONT_FAMILY, 9),
+                 fg='#5A7A9A', bg=BG_DARK).pack(side=tk.RIGHT, padx=24, pady=10)
+
+        # === 内容区域 ===
+        content = tk.Frame(self.root, bg=BG_MAIN)
+        content.pack(fill=tk.BOTH, expand=True, padx=20, pady=(12, 16))
+
+        # --- PDF文件选择卡片 ---
+        file_card = ttk.LabelFrame(content, text="  PDF文件选择  ", style='Card.TLabelframe',
+                                    padding=12)
+        file_card.pack(fill=tk.X, pady=(0, 10))
 
         # 文件列表
-        list_frame = ttk.Frame(file_frame)
+        list_frame = tk.Frame(file_card, bg=BG_WHITE)
         list_frame.pack(fill=tk.X)
 
-        self.file_listbox = tk.Listbox(list_frame, height=5, selectmode=tk.EXTENDED)
+        self.file_listbox = tk.Listbox(
+            list_frame, height=5, selectmode=tk.EXTENDED,
+            font=(FONT_FAMILY, 9), bg=BG_INPUT, fg=TEXT_DARK,
+            selectbackground=PRIMARY_LIGHT, selectforeground=TEXT_WHITE,
+            borderwidth=1, relief='solid', highlightthickness=0,
+            activestyle='none'
+        )
         scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.file_listbox.yview)
         self.file_listbox.configure(yscrollcommand=scrollbar.set)
         self.file_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
         # 按钮行
-        btn_frame = ttk.Frame(file_frame)
-        btn_frame.pack(fill=tk.X, pady=(5, 0))
+        btn_frame = tk.Frame(file_card, bg=BG_WHITE)
+        btn_frame.pack(fill=tk.X, pady=(10, 0))
 
-        ttk.Button(btn_frame, text="添加文件", command=self._add_files).pack(side=tk.LEFT, padx=(0, 5))
-        ttk.Button(btn_frame, text="添加文件夹", command=self._add_folder).pack(side=tk.LEFT, padx=(0, 5))
-        ttk.Button(btn_frame, text="移除选中", command=self._remove_selected).pack(side=tk.LEFT, padx=(0, 5))
-        ttk.Button(btn_frame, text="清空列表", command=self._clear_list).pack(side=tk.LEFT)
+        ttk.Button(btn_frame, text="＋ 添加文件", style='Secondary.TButton',
+                   command=self._add_files).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(btn_frame, text="＋ 添加文件夹", style='Secondary.TButton',
+                   command=self._add_folder).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(btn_frame, text="✕ 移除选中", style='Secondary.TButton',
+                   command=self._remove_selected).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(btn_frame, text="✕ 清空列表", style='Secondary.TButton',
+                   command=self._clear_list).pack(side=tk.LEFT)
 
-        # === 页码范围 ===
-        page_frame = ttk.LabelFrame(main_frame, text="页码范围（可选）", padding=8)
-        page_frame.pack(fill=tk.X, pady=(0, 8))
+        # --- 中间区域：页码范围 + 输出文件 并排 ---
+        mid_frame = tk.Frame(content, bg=BG_MAIN)
+        mid_frame.pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(page_frame, text="页码范围：").pack(side=tk.LEFT)
-        self.page_entry = ttk.Entry(page_frame, width=20)
-        self.page_entry.pack(side=tk.LEFT, padx=(5, 10))
-        ttk.Label(page_frame, text="留空识别全部页，格式如：1-3 或 1,3,5").pack(side=tk.LEFT)
+        # 页码范围
+        page_card = ttk.LabelFrame(mid_frame, text="  页码范围（可选）  ",
+                                    style='Card.TLabelframe', padding=10)
+        page_card.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
 
-        # === 输出文件 ===
-        output_frame = ttk.LabelFrame(main_frame, text="输出Excel文件", padding=8)
-        output_frame.pack(fill=tk.X, pady=(0, 8))
+        self.page_entry = ttk.Entry(page_card, width=18, style='Custom.TEntry')
+        self.page_entry.pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(page_card, text="留空识别全部页，如 1-3 或 1,3,5",
+                  style='Muted.TLabel').pack(side=tk.LEFT)
 
-        out_inner = ttk.Frame(output_frame)
-        out_inner.pack(fill=tk.X)
+        # 输出文件
+        output_card = ttk.LabelFrame(mid_frame, text="  输出Excel文件  ",
+                                      style='Card.TLabelframe', padding=10)
+        output_card.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(5, 0))
 
         self.output_var = tk.StringVar()
-        ttk.Entry(out_inner, textvariable=self.output_var, width=55).pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Button(out_inner, text="浏览", command=self._browse_output).pack(side=tk.LEFT, padx=(5, 0))
+        ttk.Entry(output_card, textvariable=self.output_var, width=30,
+                  style='Custom.TEntry').pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        ttk.Button(output_card, text="浏览…", style='Secondary.TButton',
+                   command=self._browse_output).pack(side=tk.LEFT)
 
-        # === 操作按钮 ===
-        action_frame = ttk.Frame(main_frame)
-        action_frame.pack(fill=tk.X, pady=(0, 8))
+        # --- 操作按钮 ---
+        action_frame = tk.Frame(content, bg=BG_MAIN)
+        action_frame.pack(fill=tk.X, pady=(0, 10))
 
-        self.extract_btn = ttk.Button(action_frame, text="开始提取", command=self._start_extraction)
-        self.extract_btn.pack(side=tk.LEFT, padx=(0, 10))
+        self.extract_btn = ttk.Button(action_frame, text="▶  开始提取",
+                                       style='Accent.TButton',
+                                       command=self._start_extraction)
+        self.extract_btn.pack(side=tk.LEFT, padx=(0, 12))
 
-        self.open_btn = ttk.Button(action_frame, text="打开Excel", command=self._open_excel, state=tk.DISABLED)
+        self.open_btn = ttk.Button(action_frame, text="打开Excel",
+                                    style='Primary.TButton',
+                                    command=self._open_excel, state=tk.DISABLED)
         self.open_btn.pack(side=tk.LEFT)
 
-        # === 进度和状态 ===
-        progress_frame = ttk.LabelFrame(main_frame, text="处理状态", padding=8)
-        progress_frame.pack(fill=tk.BOTH, expand=True)
+        # --- 处理状态卡片 ---
+        status_card = ttk.LabelFrame(content, text="  处理状态  ",
+                                      style='Card.TLabelframe', padding=10)
+        status_card.pack(fill=tk.BOTH, expand=True)
 
         self.progress_var = tk.DoubleVar()
-        self.progress_bar = ttk.Progressbar(progress_frame, variable=self.progress_var, maximum=100)
-        self.progress_bar.pack(fill=tk.X, pady=(0, 5))
+        self.progress_bar = ttk.Progressbar(
+            status_card, variable=self.progress_var, maximum=100,
+            style='Custom.Horizontal.TProgressbar'
+        )
+        self.progress_bar.pack(fill=tk.X, pady=(0, 8))
 
-        self.status_text = scrolledtext.ScrolledText(progress_frame, height=10, font=('Consolas', 9))
+        self.status_text = scrolledtext.ScrolledText(
+            status_card, height=8,
+            font=(FONT_MONO, 9), bg='#1A202C', fg='#A0E7AF',
+            insertbackground='#A0E7AF', selectbackground=PRIMARY,
+            borderwidth=1, relief='solid', highlightthickness=0,
+            padx=8, pady=6
+        )
         self.status_text.pack(fill=tk.BOTH, expand=True)
 
     def _add_files(self):
