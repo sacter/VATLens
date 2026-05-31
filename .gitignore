@@ -1,0 +1,38 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ===== 虚拟环境 =====
+Lib/
+Scripts/
+
+# ===== PyInstaller =====
+*.spec
+
+# ===== PDF源文件（含敏感税务数据）=====
+pdf/
+
+# ===== 输出文件 =====
+*.xlsx
+!requirements.txt
+
+# ===== IDE / 编辑器 =====
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ===== 系统文件 =====
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ===== 日志 / 临时文件 =====
+*.log
+*.tmp
