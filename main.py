@@ -8,6 +8,7 @@ import threading
 import os
 import subprocess
 import sys
+from datetime import date, timedelta
 
 from extractor import process_multiple_pdfs
 from excel_writer import save_to_excel
@@ -32,6 +33,22 @@ SUCCESS = '#38A169'
 FONT_FAMILY = '微软雅黑'
 FONT_MONO = 'Consolas'
 
+# ============================================================
+# 使用期限
+# ============================================================
+EXPIRY_DATE = date(2027, 5, 31)
+
+
+def _check_expiry():
+    """检查使用期限，返回 (可否使用, 提示消息)"""
+    today = date.today()
+    if today > EXPIRY_DATE:
+        return False, "该工具已过期，无法使用"
+    elif today >= EXPIRY_DATE - timedelta(days=7):
+        days_left = (EXPIRY_DATE - today).days
+        return True, f"该工具使用期限即将结束（剩余 {days_left} 天，截止 {EXPIRY_DATE.strftime('%Y-%m-%d')}）"
+    return True, ""
+
 
 class PDFTaxExtractorApp:
     def __init__(self, root):
@@ -45,9 +62,25 @@ class PDFTaxExtractorApp:
         self.pdf_files = []
         self.is_processing = False
 
+        # 检查使用期限
+        can_use, msg = _check_expiry()
+        if not can_use:
+            self._show_expired(msg)
+            return
+
         # 配置ttk样式
         self._setup_styles()
         self._create_widgets()
+
+        # 即将过期提示
+        if msg:
+            self.root.after(500, lambda: messagebox.showwarning("使用期限提醒", msg))
+
+    def _show_expired(self, msg):
+        """显示过期对话框并退出"""
+        self.root.withdraw()
+        messagebox.showerror("工具已过期", msg)
+        self.root.destroy()
 
     def _setup_styles(self):
         """配置ttk主题样式"""
@@ -284,6 +317,13 @@ class PDFTaxExtractorApp:
 
     def _start_extraction(self):
         if self.is_processing:
+            return
+
+        # 再次检查使用期限
+        can_use, msg = _check_expiry()
+        if not can_use:
+            messagebox.showerror("工具已过期", msg)
+            self.root.destroy()
             return
 
         if not self.pdf_files:
