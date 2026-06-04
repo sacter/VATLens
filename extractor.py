@@ -57,6 +57,8 @@ def identify_page_type(page: pdfplumber.pdf.Page) -> str:
 
     if '附列资料（一）' in norm_header or '附列资料(一)' in norm_header:
         return "附列资料一"
+    elif '附列资料（二）' in norm_header or '附列资料(二)' in norm_header:
+        return "附列资料二"
     elif '增值税及附加税费申报表' in norm_header and '附列资料' not in norm_header:
         return "主表"
     elif '增值税纳税申报表' in norm_header and '附列资料' not in norm_header:
@@ -102,6 +104,16 @@ def extract_tax_period(text: str) -> Optional[str]:
         month = match.group(2).lstrip('0') or '0'
         return f"{year}年{month}月"
     return None
+
+
+def _parse_time_key(time_str: str):
+    """将 '2025年1月' 或 '2025年12月' 解析为可排序的元组 (year, month)。"""
+    if not time_str:
+        return (0, 0)
+    match = re.search(r'(\d{4})\s*年\s*(\d{1,2})\s*月', time_str)
+    if match:
+        return (int(match.group(1)), int(match.group(2)))
+    return (0, 0)
 
 
 def _get_row_numeric_values(row, start_col=0) -> List[float]:
@@ -159,6 +171,7 @@ MAIN_FIELD_MAPPINGS = {
     '销项税额': '销项税额',
     '进项税额': '进项税额',
     '进项税额转出': '进项税额转出',
+    '简易计税办法计算的应纳税额': '简易计税税额',
 }
 
 SURCHARGE_MAPPINGS = {
@@ -322,6 +335,21 @@ SCHEDULE1_FIELDS = [
     '未开具发票销项税额',
 ]
 
+# 附列资料（一）简易计税模块项目映射（行名 → 显示名）
+SCHEDULE1_SIMPLE_ITEM_MAP = [
+    ('6%征收率', '6%征收率'),
+    ('5%征收率的货物及加工修理修配劳务', '5%征收率的货物及加工修理修配劳务'),
+    ('5%征收率的服务、不动产和无形资产', '5%征收率的服务、不动产和无形资产'),
+    ('4%征收率', '4%征收率'),
+    ('3%征收率的货物及加工修理修配劳务', '3%征收率的货物及加工修理修配劳务'),
+    ('3%征收率的服务、不动产和无形资产', '3%征收率的服务、不动产和无形资产'),
+    ('预征率a%', '预征率a%'),
+    ('预征率b%', '预征率b%'),
+    ('预征率c%', '预征率c%'),
+]
+
+SCHEDULE1_SIMPLE_CATEGORIES = [name for _, name in SCHEDULE1_SIMPLE_ITEM_MAP]
+
 
 def _find_schedule1_columns(table) -> tuple:
     """从附列资料（一）表格中识别列位置。
@@ -429,38 +457,49 @@ def _find_schedule1_columns(table) -> tuple:
 
 
 def extract_schedule1(page: pdfplumber.pdf.Page) -> Dict[str, Any]:
-    """从附列资料（一）页面提取数据。
+    """从附列资料（一）页面提取数据（一般计税 + 简易计税）。
 
     返回一个字典，key为税目名，value为6个值的列表：
     [专用发票销售额, 专用发票销项税额, 其他发票销售额,
      其他发票销项税额, 未开具发票销售额, 未开具发票销项税额]
 
+    一般计税税目直接使用类别名，简易计税税目使用'{名称}_simple'后缀。
     同时包含'时间'字段。
     """
     text = page.extract_text() or ""
     tax_period = extract_tax_period(text)
 
     # 用字典收集每个税目的数据
-    items_data = {}
+    general_items = {}
+    simple_items = {}
 
     # 通过行名+列名交叉定位提取
-    _extract_schedule1_from_tables(page, items_data, debug=False)
+    _extract_schedule1_from_tables(page, general_items, simple_items, debug=False)
 
     # 如果表格提取不完整，用文本补充
-    _extract_schedule1_from_text(text, items_data)
+    _extract_schedule1_from_text(text, general_items)
 
     # 构建返回结构
     result = {'时间': tax_period}
     for _search_name, category_name in SCHEDULE1_ITEM_MAP:
-        if category_name in items_data:
-            result[category_name] = items_data[category_name]
+        if category_name in general_items:
+            result[category_name] = general_items[category_name]
         else:
             result[category_name] = [None] * 6
+
+    # 简易计税项目
+    for _search_name, category_name in SCHEDULE1_SIMPLE_ITEM_MAP:
+        key = category_name + '_simple'
+        if category_name in simple_items:
+            result[key] = simple_items[category_name]
+        else:
+            result[key] = [None] * 6
 
     return result
 
 
-def _extract_schedule1_from_tables(page, items_data: Dict[str, List[float]], debug=False):
+def _extract_schedule1_from_tables(page, general_items: Dict[str, List[float]],
+                                  simple_items: Dict[str, List[float]], debug=False):
     """从表格提取附列资料（一）数据 - 通过行名+列名交叉定位
 
     核心逻辑：
@@ -503,7 +542,7 @@ def _extract_schedule1_from_tables(page, items_data: Dict[str, List[float]], deb
 
             for search_name, category_name in SCHEDULE1_ITEM_MAP:
                 search_norm = _normalize_text(search_name)
-                if search_norm in row_text_norm and category_name not in items_data:
+                if search_norm in row_text_norm and category_name not in general_items:
                     # 用调整后的列映射提取值
                     values = []
                     for field_name in SCHEDULE1_FIELDS:
@@ -515,10 +554,30 @@ def _extract_schedule1_from_tables(page, items_data: Dict[str, List[float]], deb
                             values.append(0.0)
 
                     if debug:
-                        print(f"[DEBUG] 匹配: {category_name}")
+                        print(f"[DEBUG] 匹配(一般): {category_name}")
                         print(f"[DEBUG]   提取值: {dict(zip(SCHEDULE1_FIELDS, values))}")
 
-                    items_data[category_name] = values
+                    general_items[category_name] = values
+                    break
+
+            # 匹配简易计税项目
+            for search_name, category_name in SCHEDULE1_SIMPLE_ITEM_MAP:
+                search_norm = _normalize_text(search_name)
+                if search_norm in row_text_norm and category_name not in simple_items:
+                    values = []
+                    for field_name in SCHEDULE1_FIELDS:
+                        col_idx = adjusted_map.get(field_name)
+                        if col_idx is not None and col_idx < len(row):
+                            v = parse_numeric_value(row[col_idx])
+                            values.append(v if v is not None else 0.0)
+                        else:
+                            values.append(0.0)
+
+                    if debug:
+                        print(f"[DEBUG] 匹配(简易): {category_name}")
+                        print(f"[DEBUG]   提取值: {dict(zip(SCHEDULE1_FIELDS, values))}")
+
+                    simple_items[category_name] = values
                     break
 
 
@@ -763,6 +822,103 @@ def _extract_schedule1_numbers(text_after_item: str) -> Optional[List[float]]:
 
 
 # ============================================================
+# 附列资料（二）提取
+# ============================================================
+
+def extract_schedule2(page: pdfplumber.pdf.Page) -> Dict[str, Any]:
+    """从附列资料（二）页面提取进项税额数据。
+
+    提取字段：
+    - 认证相符的增值税专用发票税额：来自"(一)认证相符的增值税专用发票"行税额列
+    - 本期用于抵扣的旅客运输服务扣税凭证税额：来自"(四)本期用于抵扣的..."行税额列
+
+    返回格式: {'时间': '2025年2月', '认证专票税额': 525505.13, '旅客运输税额': 24.48}
+    """
+    text = page.extract_text() or ""
+    tax_period = extract_tax_period(text)
+
+    result = {
+        '时间': tax_period,
+        '认证专票税额': None,
+        '旅客运输税额': None,
+    }
+
+    tables = page.extract_tables()
+    for table in tables:
+        if not table:
+            continue
+
+        # 先找到税额列（表头中"税额"所在的列）
+        tax_col = None
+        for row in table:
+            if row is None:
+                continue
+            for col_idx, cell in enumerate(row):
+                if cell and str(cell).strip() == '税额':
+                    tax_col = col_idx
+                    break
+            if tax_col is not None:
+                break
+
+        if tax_col is None:
+            # 尝试从文本提取
+            break
+
+        # 扫描数据行匹配关键词
+        for row in table:
+            if row is None:
+                continue
+            row_text = ' '.join([str(c) for c in row if c])
+            row_norm = _normalize_text(row_text)
+
+            # 匹配 (一)认证相符的增值税专用发票
+            if '认证相符的增值税专用发票' in row_norm and result['认证专票税额'] is None:
+                if tax_col < len(row):
+                    v = parse_numeric_value(row[tax_col])
+                    result['认证专票税额'] = v if v is not None else 0.0
+
+            # 匹配 (四)本期用于抵扣的旅客运输服务扣税凭证
+            if '旅客运输服务扣税凭证' in row_norm and result['旅客运输税额'] is None:
+                if tax_col < len(row):
+                    v = parse_numeric_value(row[tax_col])
+                    result['旅客运输税额'] = v if v is not None else 0.0
+
+        # 如果都找到了，提前退出
+        if result['认证专票税额'] is not None and result['旅客运输税额'] is not None:
+            break
+
+    # 表格未提取到的，用文本补充
+    if result['认证专票税额'] is None:
+        result['认证专票税额'] = _extract_s2_from_text(text, '认证相符的增值税专用发票')
+    if result['旅客运输税额'] is None:
+        result['旅客运输税额'] = _extract_s2_from_text(text, '旅客运输服务扣税凭证')
+
+    return result
+
+
+def _extract_s2_from_text(text: str, keyword: str) -> Optional[float]:
+    """从文本中提取附列资料（二）某字段的税额值"""
+    idx = text.find(keyword)
+    if idx < 0:
+        return None
+
+    after = text[idx + len(keyword):].strip()
+    # 提取最后的数值（税额列）
+    numbers = []
+    pattern = r'(\d{1,3}(?:,\d{3})*(?:\.\d{2})?|\d+\.\d{2})'
+    for match in re.finditer(pattern, after):
+        num_str = match.group(1)
+        v = parse_numeric_value(num_str)
+        if v is not None:
+            numbers.append(v)
+
+    # 税额通常是最后一个数值
+    if numbers:
+        return numbers[-1]
+    return None
+
+
+# ============================================================
 # PDF处理入口
 # ============================================================
 
@@ -770,7 +926,9 @@ def process_pdf(pdf_path: str, page_str: str = "", progress_callback=None) -> Di
     """处理PDF文件，返回提取结果。"""
     result = {
         'main_table': [],
-        'schedule1': [],  # List[Dict]，每个dict是一个税期的列式数据
+        'schedule1': [],  # List[Dict]，每个dict是一个税期的一般计税列式数据
+        'schedule1_simple': [],  # List[Dict]，每个dict是一个税期的简易计税列式数据
+        'schedule2': [],  # List[Dict]，附列资料（二）数据
         'errors': []
     }
 
@@ -805,9 +963,25 @@ def process_pdf(pdf_path: str, page_str: str = "", progress_callback=None) -> Di
                 elif page_type == "附列资料一":
                     schedule1_data = extract_schedule1(page)
                     if schedule1_data.get('时间'):
-                        result['schedule1'].append(schedule1_data)
+                        # 分离一般计税和简易计税
+                        general = {'时间': schedule1_data['时间']}
+                        simple = {'时间': schedule1_data['时间']}
+                        for cat in SCHEDULE1_CATEGORIES:
+                            general[cat] = schedule1_data.get(cat, [None] * 6)
+                        for cat in SCHEDULE1_SIMPLE_CATEGORIES:
+                            key = cat + '_simple'
+                            simple[cat] = schedule1_data.get(key, [None] * 6)
+                        result['schedule1'].append(general)
+                        result['schedule1_simple'].append(simple)
                     else:
                         result['errors'].append(f"第{idx+1}页(附列资料一)未找到税款所属时间")
+
+                elif page_type == "附列资料二":
+                    s2_data = extract_schedule2(page)
+                    if s2_data.get('时间'):
+                        result['schedule2'].append(s2_data)
+                    else:
+                        result['errors'].append(f"第{idx+1}页(附列资料二)未找到税款所属时间")
 
                 else:
                     result['errors'].append(f"第{idx+1}页标题未识别，跳过")
@@ -834,16 +1008,34 @@ def _merge_schedule1(existing: Dict[str, Any], new: Dict[str, Any]) -> Dict[str,
     return merged
 
 
+def _merge_schedule1_simple(existing: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
+    """合并同一税期的简易计税附列资料数据，优先保留已有非None值"""
+    merged = {'时间': existing.get('时间') or new.get('时间')}
+    for category in SCHEDULE1_SIMPLE_CATEGORIES:
+        existing_vals = existing.get(category, [None] * 6)
+        new_vals = new.get(category, [None] * 6)
+        merged_vals = []
+        for i in range(6):
+            ev = existing_vals[i] if i < len(existing_vals) else None
+            nv = new_vals[i] if i < len(new_vals) else None
+            merged_vals.append(ev if ev is not None else nv)
+        merged[category] = merged_vals
+    return merged
+
+
 def process_multiple_pdfs(pdf_paths: List[str], page_str: str = "", progress_callback=None) -> Dict[str, Any]:
     """处理多个PDF文件，合并结果"""
     combined = {
         'main_table': [],
         'schedule1': [],
+        'schedule1_simple': [],
+        'schedule2': [],
         'errors': []
     }
 
     # 用字典按税期合并附列资料数据
     schedule1_by_period: Dict[str, Dict[str, Any]] = {}
+    simple_by_period: Dict[str, Dict[str, Any]] = {}
 
     for i, pdf_path in enumerate(pdf_paths):
         if progress_callback:
@@ -852,8 +1044,9 @@ def process_multiple_pdfs(pdf_paths: List[str], page_str: str = "", progress_cal
         result = process_pdf(pdf_path, page_str, progress_callback)
         combined['main_table'].extend(result['main_table'])
         combined['errors'].extend(result['errors'])
+        combined['schedule2'].extend(result['schedule2'])
 
-        # 按税期合并附列资料
+        # 按税期合并附列资料（一般计税）
         for item in result['schedule1']:
             period = item.get('时间', '')
             if period in schedule1_by_period:
@@ -862,11 +1055,26 @@ def process_multiple_pdfs(pdf_paths: List[str], page_str: str = "", progress_cal
             else:
                 schedule1_by_period[period] = item
 
+        # 按税期合并附列资料（简易计税）
+        for item in result['schedule1_simple']:
+            period = item.get('时间', '')
+            if period in simple_by_period:
+                simple_by_period[period] = _merge_schedule1_simple(
+                    simple_by_period[period], item)
+            else:
+                simple_by_period[period] = item
+
     # 排序主表
-    combined['main_table'].sort(key=lambda x: x.get('时间', ''))
+    combined['main_table'].sort(key=lambda x: _parse_time_key(x.get('时间', '')))
 
     # 转换附列资料为排序列表
-    for period in sorted(schedule1_by_period.keys()):
+    for period in sorted(schedule1_by_period.keys(), key=_parse_time_key):
         combined['schedule1'].append(schedule1_by_period[period])
+
+    for period in sorted(simple_by_period.keys(), key=_parse_time_key):
+        combined['schedule1_simple'].append(simple_by_period[period])
+
+    # 排序附列资料（二）
+    combined['schedule2'].sort(key=lambda x: _parse_time_key(x.get('时间', '')))
 
     return combined
