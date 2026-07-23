@@ -48,16 +48,26 @@ def parse_page_numbers(page_str: str, total_pages: int) -> List[int]:
 
 
 def identify_page_type(page: pdfplumber.pdf.Page) -> str:
-    """识别页面类型：主表、附列资料一、或其他"""
+    """识别页面类型：主表、附列资料一、附列资料二、或其他。
+
+    兼容多种标题变体：
+    - 附列资料（一）/ 附列资料(一) / 附列资料（表一）
+    - 附列资料（二）/ 附列资料(二) / 附列资料（表二）
+    - 增值税及附加税费申报表 / 增值税纳税申报表
+    """
     text = page.extract_text() or ""
     # 扫描更大范围，因为标题可能不在最前面
     header_text = text[:1000]
     # 规范化后匹配，处理PDF中空格/换行导致标题被拆分的情况
     norm_header = _normalize_text(header_text)
 
-    if '附列资料（一）' in norm_header or '附列资料(一)' in norm_header:
+    # 附列资料（一）：兼容 附列资料（一）/ 附列资料(一) / 附列资料（表一）
+    if ('附列资料（一）' in norm_header or '附列资料(一)' in norm_header
+            or '附列资料（表一）' in norm_header or '附列资料(表一)' in norm_header):
         return "附列资料一"
-    elif '附列资料（二）' in norm_header or '附列资料(二)' in norm_header:
+    # 附列资料（二）：兼容 附列资料（二）/ 附列资料(二) / 附列资料（表二）
+    elif ('附列资料（二）' in norm_header or '附列资料(二)' in norm_header
+            or '附列资料（表二）' in norm_header or '附列资料(表二)' in norm_header):
         return "附列资料二"
     elif '增值税及附加税费申报表' in norm_header and '附列资料' not in norm_header:
         return "主表"
@@ -90,19 +100,45 @@ def parse_numeric_value(val) -> Optional[float]:
 
 
 def extract_tax_period(text: str) -> Optional[str]:
-    """提取税款所属时间，格式如'2025年6月'"""
+    """提取税款所属时间，格式如'2025年6月'。
+
+    支持多种日期格式：
+    - 中文格式：自2025年11月1日至2025年11月30日 → 2025年11月
+    - ISO格式：2024-07-01 至 2024-07-31 → 2024年7月
+    """
+    # Pattern 1: 中文日期带"自"前缀，如 自2025年11月1日
     pattern = r'自\s*(\d{4})\s*年\s*(\d{1,2})\s*月'
     match = re.search(pattern, text)
     if match:
         year = match.group(1)
         month = match.group(2).lstrip('0') or '0'
         return f"{year}年{month}月"
+
+    # Pattern 2: 无"自"前缀的中文日期，如 税款所属时间：2025年11月
     pattern2 = r'(\d{4})\s*年\s*(\d{1,2})\s*月'
     match = re.search(pattern2, text)
     if match:
         year = match.group(1)
         month = match.group(2).lstrip('0') or '0'
         return f"{year}年{month}月"
+
+    # Pattern 3: ISO 日期格式，匹配"税款所属时间/期间"后的 ISO 日期
+    # 如 税款所属期间：2024-07-01 至 2024-07-31
+    pattern3 = r'税款所属[时期]间[：:\s]*(\d{4})-(\d{2})-\d{2}'
+    match = re.search(pattern3, text)
+    if match:
+        year = match.group(1)
+        month = match.group(2).lstrip('0') or '0'
+        return f"{year}年{month}月"
+
+    # Pattern 4: 通用 ISO 日期回退（取全文第一个 YYYY-MM-DD）
+    pattern4 = r'(\d{4})-(\d{2})-\d{2}'
+    match = re.search(pattern4, text)
+    if match:
+        year = match.group(1)
+        month = match.group(2).lstrip('0') or '0'
+        return f"{year}年{month}月"
+
     return None
 
 
@@ -171,6 +207,7 @@ MAIN_FIELD_MAPPINGS = {
     '销项税额': '销项税额',
     '进项税额': '进项税额',
     '进项税额转出': '进项税额转出',
+    '期末留抵税额': '期末留抵税额',
     '简易计税办法计算的应纳税额': '简易计税税额',
 }
 
